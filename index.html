@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+  <meta name="robots" content="noindex, nofollow">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SKULL Point & Match Manager</title>
@@ -200,7 +201,7 @@
   // FirebaseとFirestoreの初期化
   firebase.initializeApp(firebaseConfig);
   const db = firebase.firestore();
-  const defaultMembers = ["つかお", "てら", "かみや", "ながえ", "こうへい", "こうし", "しゅんと", "てっぺい", "てんしん", "ふじの", "るいと", "ながえ"];
+  const defaultMembers = ["つかお", "てら", "かみや", "ながえ", "こうへい"];
 
   // 初期デフォルトプロフ画像（SVGデータ）
   const defaultProfileSvg = "data:image/svg+xml;utf8," + encodeURIComponent(`
