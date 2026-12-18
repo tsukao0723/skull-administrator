@@ -65,9 +65,21 @@
     .history-item { background: #252525; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; line-height: 1.5; }
     .history-meta { color: #aaa; font-size: 11px; }
     .history-winner { color: #f39c12; font-weight: bold; }
+    .maintenance-overlay { display: none; position: fixed; inset: 0; z-index: 9999; background: #040404; align-items: center; justify-content: center; padding: 20px; }
+    .maintenance-card { width: 100%; max-width: 480px; background: #1e1e1e; border-radius: 16px; padding: 36px 24px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+    .maintenance-card h2 { border-bottom: none; font-size: 28px; margin-bottom: 16px; }
+    .maintenance-card p { color: #ccc; line-height: 1.7; margin-bottom: 24px; }
+    .maintenance-admin-link { display: inline-block; margin-top: 18px; color: #777; font-size: 12px; text-decoration: underline; cursor: pointer; }
   </style>
 </head>
 <body>
+  <div id="maintenanceOverlay" class="maintenance-overlay">
+  <div class="maintenance-card">
+    <h2>🛠️ メンテナンス中</h2>
+    <p>現在、SKULL管理システムの更新作業を行っています。<br>しばらく待ってから、もう一度開いてください。</p>
+    <span class="maintenance-admin-link" onclick="unlockMaintenance()">管理者はこちら</span>
+  </div>
+</div>
 <div class="container">
   <h1>SKULL 管理システム</h1>
   <div class="tab-menu">
@@ -103,7 +115,17 @@
           <button class="action-btn" onclick="deletePlayerFromAdmin()" style="background:#e74c3c; flex: 1; margin-top:0;">この選手を削除</button>
         </div>
         <div style="border-top: 1px dashed #444; margin-top: 20px; padding-top: 15px;">
+  <h3 style="font-size: 14px; color: #f39c12; margin-bottom: 8px;">メンテナンス管理</h3>
+  <p class="season-note" id="maintenanceStatus">現在の状態を確認中です。</p>
+  <button class="action-btn" id="maintenanceToggleButton" onclick="toggleMaintenanceMode()" style="background:#7f8c8d;">メンテナンスを開始</button>
+        </div>
+        <div style="border-top: 1px dashed #444; margin-top: 20px; padding-top: 15px;">
           <h3 style="font-size: 14px; color: #f39c12; margin-bottom: 8px;">シーズン管理</h3>
+          <label>現在のシーズン名</label>
+<div style="display: flex; gap: 10px; margin-bottom: 15px;">
+  <input type="text" id="currentSeasonNameInput" maxlength="30" placeholder="例：第1シーズン" style="flex: 2; margin-bottom: 0;">
+  <button class="action-btn" id="renameSeasonButton" onclick="renameCurrentSeason()" style="background:#2980b9; flex: 1; margin-top:0;">名前を変更</button>
+</div>
           <p class="season-note">現在のシーズン成績を保存してから、全員のレートを1500、シーズン勝敗などを0に戻して次シーズンを開始します。通算成績は消えません。</p>
           <button class="action-btn" id="closeSeasonButton" onclick="closeCurrentSeason()" style="background:#d35400;">現在のシーズンを終了して次シーズンを開始</button>
         </div>
@@ -214,6 +236,9 @@
   let seasons = [];
   let matchHistory = [];
   let currentSeasonId = getSeasonIdForDate(new Date());
+  let currentSeasonLabel = "";
+let maintenanceMode = false;
+let maintenanceBypass = sessionStorage.getItem('skullMaintenanceBypass') === 'true';
   let selectedSeasonId = "current";
   let currentMatch = { active: false, participants: [], rounds: [] };
 
@@ -227,6 +252,10 @@
     if (!match) return String(seasonId);
     return `${match[1]}年${match[2] === "H1" ? "前半" : "後半"}シーズン`;
   }
+
+  function getCurrentSeasonLabel() {
+  return currentSeasonLabel || getSeasonLabel(currentSeasonId);
+}
 
   function getNextSeasonId(seasonId) {
     const match = String(seasonId).match(/^(\d{4})-(H1|H2)$/);
@@ -283,6 +312,15 @@
     player[careerField] = Math.max(player[careerField] || 0, value);
   }
 
+  db.collection("meta").doc("siteStatus").onSnapshot((doc) => {
+  maintenanceMode = !!(doc.exists && doc.data().maintenance);
+  renderMaintenanceMode();
+}, (error) => {
+  console.error('メンテナンス状態の取得に失敗しました:', error);
+  maintenanceMode = false;
+  renderMaintenanceMode();
+});
+  
   db.collection("players").onSnapshot((snapshot) => {
     if (snapshot.empty) {
       initDefaultMembers();
@@ -300,10 +338,11 @@
   db.collection("meta").doc("currentSeason").onSnapshot((doc) => {
     if (doc.exists && doc.data().seasonId) {
       currentSeasonId = doc.data().seasonId;
+      currentSeasonLabel = doc.data().label || getSeasonLabel(currentSeasonId);
     } else {
       db.collection("meta").doc("currentSeason").set({
         seasonId: currentSeasonId,
-        label: getSeasonLabel(currentSeasonId),
+        label: getCurrentSeasonLabel(),
         startedAt: Date.now()
       }, { merge: true });
     }
@@ -377,7 +416,7 @@
     const select = document.getElementById('seasonSelect');
     if (!select) return;
     const previousValue = selectedSeasonId;
-    select.innerHTML = `<option value="current">現在のシーズン（${escapeHtml(getSeasonLabel(currentSeasonId))}）</option>`;
+    select.innerHTML = `<option value="current">現在のシーズン（${escapeHtml(getCurrentSeasonLabel())}）</option>`;
     seasons.forEach(season => {
       const label = season.label || getSeasonLabel(season.id);
       select.innerHTML += `<option value="${escapeHtml(season.id)}">${escapeHtml(label)}（終了）</option>`;
@@ -389,10 +428,14 @@
 
     const adminNote = document.getElementById('adminSeasonNote');
     if (adminNote) {
-      adminNote.textContent = `現在のシーズン：${getSeasonLabel(currentSeasonId)}。下の数値修正は現在のシーズン成績に反映されます。`;
-    }
-  }
+      adminNote.textContent = `現在のシーズン：${getCurrentSeasonLabel()}。下の数値修正は現在のシーズン成績に反映されます。`;
+}
 
+const seasonNameInput = document.getElementById('currentSeasonNameInput');
+if (seasonNameInput && document.activeElement !== seasonNameInput) {
+  seasonNameInput.value = getCurrentSeasonLabel();
+}
+}
   function changeSelectedSeason() {
     selectedSeasonId = document.getElementById('seasonSelect').value;
     renderRanking();
@@ -419,7 +462,7 @@
 
     let standings;
     if (selectedSeasonId === "current") {
-      title.textContent = `${getSeasonLabel(currentSeasonId)} レートランキング`;
+      title.textContent = `${getCurrentSeasonLabel()} レートランキング`;
       standings = sortedStandings(players);
     } else {
       const season = seasons.find(item => item.id === selectedSeasonId);
@@ -737,7 +780,7 @@ batch.set(db.collection("players").doc(String(player.id)), player, { merge: true
 const matchRef = db.collection("matches").doc();
 batch.set(matchRef, {
 seasonId: currentSeasonId,
-seasonLabel: getSeasonLabel(currentSeasonId),
+seasonLabel: getCurrentSeasonLabel(),
 participantIds: participantPlayers.map(player => String(player.id)),
 participantNames: participantPlayers.map(player => player.name),
 winnerId: String(winner.id),
@@ -769,6 +812,37 @@ document.getElementById('matchSetupCard').style.display = 'block';
 document.getElementById('matchProgressCard').style.display = 'none';
 }
 
+function renameCurrentSeason() {
+  const input = document.getElementById('currentSeasonNameInput');
+  const button = document.getElementById('renameSeasonButton');
+  const newLabel = input.value.trim();
+  if (!newLabel) {
+    alert('シーズン名を入力してください。');
+    return;
+  }
+  if (newLabel.length > 30) {
+    alert('シーズン名は30文字以内にしてください。');
+    return;
+  }
+  button.disabled = true;
+  button.textContent = '変更中…';
+  db.collection("meta").doc("currentSeason").set({
+    seasonId: currentSeasonId,
+    label: newLabel
+  }, { merge: true }).then(() => {
+    currentSeasonLabel = newLabel;
+    renderSeasonControls();
+    renderRanking();
+    renderPersonalStats();
+    alert(`シーズン名を「${newLabel}」に変更しました。`);
+  }).catch((error) => {
+    alert('シーズン名の変更に失敗しました: ' + error.message);
+  }).finally(() => {
+    button.disabled = false;
+    button.textContent = '名前を変更';
+  });
+}
+  
 function closeCurrentSeason() {
 if (currentMatch.active) {
 alert('試合進行中はシーズンを終了できません。先に試合を終えるか取り消してください。');
@@ -779,13 +853,14 @@ const standings = sortedStandings(players);
 const qualified = standings.filter(player => seasonGames(player) >= QUALIFYING_GAMES);
 const champion = qualified[0] || null;
 const closingSeasonId = currentSeasonId;
+const closingSeasonLabel = getCurrentSeasonLabel();
 const nextSeasonId = getNextSeasonId(closingSeasonId);
 const championText = champion
 ? `優勝：${champion.name}（${Math.round(champion.points || INITIAL_RATING)}）`
 : '規定10試合に到達した選手がいないため、優勝者はなし';
 
 const firstConfirm = confirm(
-`${getSeasonLabel(currentSeasonId)}を終了しますか？\n\n${championText}\n\n現在の成績を保存した後、全員のレートを1500、シーズン勝敗・花成功・ひっかけ・自爆を0に戻し、${getSeasonLabel(nextSeasonId)}を開始します。通算成績は消えません。`
+`${getCurrentSeasonLabel()}を終了しますか？\n\n${championText}\n\n現在の成績を保存した後、全員のレートを1500、シーズン勝敗・花成功・ひっかけ・自爆を0に戻し、${getSeasonLabel(nextSeasonId)}を開始します。通算成績は消えません。`
 );
 if (!firstConfirm) return;
 if (!confirm('本当にシーズンを切り替えますか？この操作は通常の画面からは戻せません。')) return;
@@ -814,7 +889,7 @@ qualified: seasonGames(player) >= QUALIFYING_GAMES
 const batch = db.batch();
 batch.set(db.collection("seasons").doc(closingSeasonId), {
 seasonId: closingSeasonId,
-label: getSeasonLabel(closingSeasonId),
+label: getCurrentSeasonLabel(),
 championId: champion? String(champion.id): null,
 championName: champion? champion.name: null,
 standings: archiveStandings,
@@ -854,7 +929,8 @@ startedAt: endedAt
 
 batch.commit().then(() => {
 selectedSeasonId = "current";
-alert(`${getSeasonLabel(closingSeasonId)}を保存し、${getSeasonLabel(nextSeasonId)}を開始しました。`);
+currentSeasonLabel = getSeasonLabel(nextSeasonId);
+alert(`${closingSeasonLabel}を保存し、${getSeasonLabel(nextSeasonId)}を開始しました。`);
 }).catch((error) => {
 alert('シーズン切り替えに失敗しました: ' + error.message);
 }).finally(() => {
@@ -927,7 +1003,7 @@ button.textContent = '現在のシーズンを終了して次シーズンを開�
             </div>
             <div class="ai-analysis"><b>${escapeHtml(ai.title)}</b>${escapeHtml(ai.text)}</div>
             <div class="stat-grid">
-              <div class="stat-item"><span>${escapeHtml(getSeasonLabel(currentSeasonId))} レート</span><b>${Math.round(p.points || INITIAL_RATING)} pt</b></div>
+              <div class="stat-item"><span>${escapeHtml(getCurrentSeasonLabel())} レート</span><b>${Math.round(p.points || INITIAL_RATING)} pt</b></div>
               <div class="stat-item"><span>今シーズン試合数 (勝率)</span><b>${totalGames} 試合 (${winRate})</b></div>
               <div class="stat-item"><span>今シーズン戦績</span><b>${p.wins || 0} 勝 ${p.losses || 0} 敗</b></div>
               <div class="stat-item"><span>通算戦績 (勝率)</span><b>${careerWins} 勝 ${careerLosses} 敗 (${careerWinRate})</b></div>
@@ -1016,6 +1092,63 @@ button.textContent = '現在のシーズンを終了して次シーズンを開�
     alert("プロフィールを保存しました！");
   }
 
+  function renderMaintenanceMode() {
+  const overlay = document.getElementById('maintenanceOverlay');
+  if (overlay) {
+    overlay.style.display = maintenanceMode && !maintenanceBypass ? 'flex' : 'none';
+  }
+  const status = document.getElementById('maintenanceStatus');
+  if (status) {
+    status.textContent = maintenanceMode
+      ? '現在メンテナンス中です。一般の画面にはメンテナンス画面が表示されています。'
+      : '現在は通常公開中です。';
+  }
+  const button = document.getElementById('maintenanceToggleButton');
+  if (button) {
+    button.textContent = maintenanceMode ? 'メンテナンスを終了して公開' : 'メンテナンスを開始';
+    button.style.background = maintenanceMode ? '#27ae60' : '#7f8c8d';
+  }
+}
+
+function unlockMaintenance() {
+  const overlay = document.getElementById('maintenanceOverlay');
+  if (overlay) overlay.style.display = 'none';
+  if (openAdminEdit()) {
+    maintenanceBypass = true;
+    sessionStorage.setItem('skullMaintenanceBypass', 'true');
+  }
+  renderMaintenanceMode();
+}
+
+function toggleMaintenanceMode() {
+  const nextMode = !maintenanceMode;
+  const message = nextMode
+    ? 'メンテナンスを開始しますか？\n\n他の人の画面にはメンテナンス画面が表示されます。あなたの画面だけ管理者としてそのまま使えます。'
+    : 'メンテナンスを終了して、通常公開に戻しますか？';
+  if (!confirm(message)) return;
+
+  const button = document.getElementById('maintenanceToggleButton');
+  if (button) button.disabled = true;
+  db.collection("meta").doc("siteStatus").set({
+    maintenance: nextMode,
+    updatedAt: Date.now()
+  }, { merge: true }).then(() => {
+    maintenanceMode = nextMode;
+    maintenanceBypass = nextMode;
+    if (nextMode) {
+      sessionStorage.setItem('skullMaintenanceBypass', 'true');
+    } else {
+      sessionStorage.removeItem('skullMaintenanceBypass');
+    }
+    renderMaintenanceMode();
+    alert(nextMode ? 'メンテナンスを開始しました。' : 'メンテナンスを終了しました。');
+  }).catch((error) => {
+    alert('メンテナンス状態の変更に失敗しました: ' + error.message);
+  }).finally(() => {
+    if (button) button.disabled = false;
+  });
+}
+  
   function openAdminEdit() {
     const pwd = prompt("管理者パスワードを入力してください：");
     // ★差し替え前に、今のindex.htmlにある管理者パスワードへ置き換えてください。
@@ -1023,10 +1156,12 @@ button.textContent = '現在のシーズンを終了して次シーズンを開�
       document.getElementById('adminEditArea').style.display = 'block';
       populateEditSelect();
       alert("管理者認証に成功しました。数値の変更、選手の削除、シーズン切り替えが可能です。");
-    } else if (pwd !== null) {
-      alert("パスワードが正しくありません。");
-    }
-  }
+return true;
+} else if (pwd !== null) {
+  alert("パスワードが正しくありません。");
+}
+return false;
+}
 
   function populateEditSelect() {
     const select = document.getElementById('editPlayerSelect');
