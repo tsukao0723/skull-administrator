@@ -70,6 +70,22 @@
     .flex-row { display: flex; gap: 8px; align-items: center; }
     .flex-row input { margin-bottom: 0; }
     .flex-row button { width: auto; padding: 10px 16px; white-space: nowrap; }
+
+    .board-post {
+      background: #252525;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .board-meta {
+      color: #aaa;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    .board-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
@@ -81,6 +97,7 @@
     <button class="tab-btn active" onclick="switchTab('tab-rate')">🏆 レート順位</button>
     <button class="tab-btn" onclick="switchTab('tab-match')">📝 試合作成・進行</button>
     <button class="tab-btn" onclick="switchTab('tab-stats')">📊 選手詳細 & AI分析</button>
+    <button class="tab-btn" onclick="switchTab('tab-board')">📚 掲示板</button>
   </div>
 
   <!-- TAB 1: ポイント順位 -->
@@ -180,6 +197,22 @@
       </div>
     </div>
   </div>
+  
+  <!-- Tab 4:　掲示板 -->
+  <div id="tab-board" class="tab-content">
+    <div class="card">
+      <h2>掲示板</h2>
+      <label>投稿者</label>
+      <select id="boardNameSelect"></select>
+      <label>メッセージ</label>
+        <textarea id="boardTextInput" maxlength="200" placeholder="メッセージを入力"></textarea>
+      <button class="action-btn" onclick="postToBoard()">投稿する</button>
+    </div>
+    <div class="card">
+        <h2>投稿一覧</h2>
+        <div id="boardList"></div>
+    </div>
+  </div>
 </div>
 
 <!-- Firebase SDKの読み込み（CDN） -->
@@ -213,6 +246,7 @@
   `);
 
   let players = [];
+  let posts = [];
 
   let currentMatch = {
     active: false,
@@ -234,6 +268,15 @@
     renderAll();
   });
 
+  //　掲示板　リアルタイム同期監視
+  db.collection("posts").orderBy("createdAt","desc").limit(50).onSnapshot((snapshot) => {
+    posts = snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    }));
+    renderBoard();
+  });
+  
   // 初回デフォルトメンバー登録
   function initDefaultMembers() {
     const batch = db.batch();
@@ -279,6 +322,7 @@
     renderSetupCheckboxes();
     renderRanking();
     renderPersonalStats();
+    renderBoardNameOptions();
     if (document.getElementById('adminEditArea').style.display === 'block') {
       populateEditSelect();
     }
@@ -298,6 +342,60 @@
     });
   }
 
+  function renderBoardNameOptions() {
+    const select = document.getElementById('boardNameSelect');
+    if (!select) return;
+    select.innerHTML = '';
+    players.forEach(p => {
+      select.innerHTML += `<option value="${p.name}">${p.name}</option>`;
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+    .replace(/&/g,'&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+  }
+  function renderBoard() {
+    const list = document.getElementById('boardList');
+    if (!list) return;
+    list.innerHTML = '';
+    
+    posts.forEach(post => {
+      const date = new Date(post.createdAt).toLocaleString('ja-JP');
+      list.innerHTML += `
+      <div class="board-post">
+        <div class="board-meta">${escapeHtml(post.name)} ・ ${date}</div>
+        <div class="board-text">${escapeHtml(post.text)}</div>
+      </div>
+    `;
+  });
+}
+
+  function postToBoard() {
+  const name = document.getElementById('boardNameSelect').value;
+  const textInput = document.getElementById('boardTextInput');
+  const text = textInput.value.trim();
+
+  if (!name || !text) {
+    alert('投稿者とメッセージを入力してください');
+    return;
+  }
+
+  db.collection("posts").add({
+    name: name,
+    text: text,
+    createdAt: Date.now()
+  }).then(() => {
+    textInput.value = '';
+  }).catch((error) => {
+    alert('投稿に失敗しました: ' + error.message);
+  });
+}
+  
   function startMatch() {
     const checkboxes = document.querySelectorAll('.match-participant-cb:checked');
     if (checkboxes.length < 2 || checkboxes.length > 6) {
